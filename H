@@ -1,0 +1,230 @@
+--[[
+    LexusHubWins – WindUI Aimlock + Auto-Aim (NO HOLDING E)
+    • Toggle → Enable/Disable aimbot
+    • Dropdown → Select player
+    • Auto-Aim Toggle → Lock nearest (live)
+    • Speed Slider → Aim speed
+    • Rainbow rotating centre cursor
+--]]
+
+--=====================================================================
+-- 1. Load WindUI
+--=====================================================================
+local WindUI
+do
+    local ok, lib = pcall(require, "./src/init")
+    if ok then WindUI = lib else
+        WindUI = loadstring(game:HttpGet(
+            "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"
+        ))()
+    end
+end
+
+--=====================================================================
+-- 2. Services
+--=====================================================================
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local UserInput    = game:GetService("UserInputService")
+local Camera       = workspace.CurrentCamera
+local LocalPlayer  = Players.LocalPlayer
+
+UserInput.MouseIconEnabled = false   -- hide default cursor
+
+--=====================================================================
+-- 3. WindUI Window
+--=====================================================================
+local Window = WindUI:CreateWindow({
+    Title   = "LexusHubWins | TSB Aimlock",
+    Author  = "by .ftgs • Footagesus",
+    Folder  = "lexushub",
+    OpenButton = { Enabled = true, Draggable = true }
+})
+
+local AimTab = Window:Tab({ Title = "Aim", Icon = "target" })
+
+--=====================================================================
+-- 4. UI Elements
+--=====================================================================
+
+-- Main Toggle (ON/OFF)
+local MainToggle = AimTab:Toggle({
+    Flag     = "AimbotEnabled",
+    Title    = "Enable Aimbot",
+    Default  = false,
+    Callback = function() end
+})
+
+-- Dropdown – all players
+local PlayerDropdown = AimTab:Dropdown({
+    Flag   = "AimTarget",
+    Title  = "Select Player",
+    Values = (function()
+        local t = {}
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(t, p.Name) end
+        end
+        return t
+    end)(),
+    Value  = nil,
+    Callback = function() end
+})
+
+-- Auto-Aim Nearest Toggle
+local AutoAimToggle = AimTab:Toggle({
+    Flag     = "AutoAimNearest",
+    Title    = "Auto-Aim Nearest",
+    Default  = false,
+    Callback = function() end
+})
+
+-- Speed Slider
+local SpeedSlider = AimTab:Slider({
+    Flag  = "AimSpeed",
+    Title = "Aim Speed",
+    Value = { Min = 0.05, Max = 0.4, Default = 0.18 },
+    Step  = 0.01,
+    Callback = function() end
+})
+
+AimTab:Space()
+
+--=====================================================================
+-- 5. Visuals – Rainbow rotating centre cursor
+--=====================================================================
+local Center = Vector2.new()
+local Cursor = Drawing.new("Circle")
+Cursor.Radius = 14; Cursor.NumSides = 64; Cursor.Filled = false
+Cursor.Thickness = 3; Cursor.Transparency = 1; Cursor.Visible = true
+
+local CrossH = Drawing.new("Line")
+local CrossV = Drawing.new("Line")
+CrossH.Thickness = 3; CrossV.Thickness = 3
+CrossH.Transparency = 1; CrossV.Transparency = 1
+CrossH.Visible = true; CrossV.Visible = true
+
+local SpinText = Drawing.new("Text")
+SpinText.Size = 32; SpinText.Font = 2; SpinText.Outline = true
+SpinText.Center = true; SpinText.Transparency = 1; SpinText.Visible = true
+
+local hue, angle = 0, 0
+
+--=====================================================================
+-- 6. Aimlock Core
+--=====================================================================
+local SelectedPart = nil
+local AimSpeed = 0.18
+
+local function GetNearestHead()
+    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return nil end
+
+    local closest, dist = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local head = p.Character:FindFirstChild("Head")
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if head and root then
+                local d = (myRoot.Position - head.Position).Magnitude
+                if d < dist then
+                    dist, closest = d, head
+                end
+            end
+        end
+    end
+    return closest
+end
+
+local function UpdateTarget()
+    if not MainToggle:Get() then
+        SelectedPart = nil
+        return
+    end
+
+    local auto = AutoAimToggle:Get()
+    local manualName = PlayerDropdown:Get()
+
+    if auto then
+        SelectedPart = GetNearestHead()
+    elseif manualName then
+        local plr = Players:FindFirstChild(manualName)
+        SelectedPart = plr and plr.Character and plr.Character:FindFirstChild("Head")
+    else
+        SelectedPart = nil
+    end
+end
+
+--=====================================================================
+-- 7. Main Loop
+--=====================================================================
+RunService.RenderStepped:Connect(function()
+    -- Update center
+    Center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+
+    -- Cursor & crosshair
+    Cursor.Position = Center
+    CrossH.From = Center - Vector2.new(25,0); CrossH.To = Center + Vector2.new(25,0)
+    CrossV.From = Center - Vector2.new(0,25); CrossV.To = Center + Vector2.new(0,25)
+
+    -- Rainbow
+    hue = (hue + 0.018) % 1
+    local col = Color3.fromHSV(hue,1,1)
+    Cursor.Color = col; CrossH.Color = col; CrossV.Color = col; SpinText.Color = col
+
+    -- Rotating text
+    angle = (angle + 0.15) % 360
+    local rad = math.rad(angle)
+    SpinText.Position = Center + Vector2.new(math.cos(rad)*55, math.sin(rad)*55)
+    SpinText.Text = "LexusHubWins"
+
+    -- Sync UI values
+    AimSpeed = SpeedSlider:Get()
+    UpdateTarget()
+
+    -- Aimlock
+    if SelectedPart and SelectedPart.Parent then
+        local targetPos = SelectedPart.Position
+        local camPos = Camera.CFrame.Position
+        local look = CFrame.lookAt(camPos, targetPos)
+        Camera.CFrame = Camera.CFrame:Lerp(look, AimSpeed)
+    end
+end)
+
+--=====================================================================
+-- 8. Update Dropdown on Player Join/Leave
+--=====================================================================
+Players.PlayerAdded:Connect(function(p)
+    if p ~= LocalPlayer then
+        local list = PlayerDropdown:GetValues()
+        table.insert(list, p.Name)
+        PlayerDropdown:SetValues(list)
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    if p ~= LocalPlayer then
+        local list = PlayerDropdown:GetValues()
+        local i = table.find(list, p.Name)
+        if i then table.remove(list, i) end
+        PlayerDropdown:SetValues(list)
+        if PlayerDropdown:Get() == p.Name then
+            PlayerDropdown:Set(nil)
+        end
+    end
+end)
+
+--=====================================================================
+-- 9. Load Message
+--=====================================================================
+print([[
+══════════════════════════════════════════════
+   LexusHubWins – WindUI Aimlock LOADED
+   • Toggle "Enable Aimbot" → ON/OFF
+   • Dropdown → Pick player
+   • "Auto-Aim Nearest" → Lock closest
+   • Speed Slider → Snap vs Smooth
+   • Rainbow centre cursor
+   NO HOLDING E REQUIRED
+   DOMINATE TSB!
+══════════════════════════════════════════════
+]])
